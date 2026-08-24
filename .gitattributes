@@ -1,0 +1,7 @@
+* text=auto
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+

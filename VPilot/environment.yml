@@ -1,0 +1,13 @@
+name: gtav-autonomy-lab
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - numpy>=2.3
+  - opencv>=4.10
+  - matplotlib>=3.10
+  - pyzmq>=26
+  - psutil>=6
+  - pillow>=11
+  - pytest>=8
+

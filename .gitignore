@@ -1,0 +1,66 @@
+# GTA / proprietary game content
+*.rpf
+*.asi
+*.dll
+*.exe
+*.zip
+*.7z
+*.rar
+SaveGame/
+
+# Generated datasets and diagnostics
+Export/
+Export_Driving/
+output/
+data/
+datasets/
+diagnostics/
+logs/
+reports/artifacts/
+*.log
+*.raw
+*.dmp
+*.png
+*.jpg
+*.jpeg
+*.mp4
+
+# C++ build output
+bin/
+obj/
+tmp/
+.vs/
+*.sdf
+*.suo
+*.user
+*.pdb
+*.ipdb
+*.iobj
+*.obj
+*.lib
+*.exp
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+
+# Vendored dependencies (download separately; see docs/BUILD.md)
+boost_*/
+cppzmq-*/
+eigen-*/
+libzmq-*/
+opencv/
+_deps_downloads/
+
