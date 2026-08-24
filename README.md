@@ -18,6 +18,8 @@ The current stable baseline provides:
 - headless probes with send/receive/overall timeouts;
 - optional two-window sensor previews;
 - fixed-start, fixed-target navigation with automatic arrival detection;
+- reusable fixed/random/queued target providers and bounded task states;
+- JSONL task telemetry with arrival, timeout and stationary-vehicle detection;
 - bounded test runs with clean ZeroMQ shutdown.
 
 The sensor stability matrix passed in the tested environment:
@@ -87,7 +89,9 @@ sensor extraction even though normal gameplay still works.
    python .\presentation_Driving.py --max-frames 120 --rate 2
    ```
 
-See [Navigation](docs/NAVIGATION.md) for deterministic start/target examples.
+See [Navigation](docs/NAVIGATION.md) for deterministic start/target examples
+and the target-task runner. The runner deliberately uses GTA's built-in AI as
+its baseline controller; it does not claim sensor-driven steering control.
 
 ## Safety and scope
 
@@ -112,4 +116,3 @@ The derivative source is distributed under GPL-3.0; see [LICENSE](LICENSE).
 RGB、目标框、语义分割、LiDAR 和车辆真值数据，以及有超时保护的定点导航
 实验。仓库不包含 GTA 游戏文件、生成数据或第三方二进制。当前车辆导航由
 GTA 内置驾驶 AI 完成；使用传感器直接控制车辆属于后续开发阶段。
-
