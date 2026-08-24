@@ -17,14 +17,14 @@
 - [x] Repository is small enough for normal Git: no forbidden artifacts and no
       large files.
 
-## Pending before public visibility
+## Post-publication follow-up
 
 - [ ] Perform a clean native build using only documented dependency inputs.
 - [ ] Run the Python pytest suite in the publication environment.
-- [ ] Create the Git repository and inspect the exact staged diff.
-- [ ] Push to a private GitHub repository.
-- [ ] Review the private GitHub rendering and file list.
-- [ ] Decide whether to make the repository public.
+- [x] Create the Git repository and inspect the exact staged diff.
+- [x] Push the reviewed source-only repository to GitHub.
+- [x] Review the GitHub rendering, file list, license and public visibility.
 
-The candidate must remain private until every public-visibility item has been
-reviewed explicitly.
+The repository was published publicly after explicit owner approval on
+2026-08-24. Subsequent releases should repeat the artifact, identity and secret
+scans in this checklist before they are pushed.
