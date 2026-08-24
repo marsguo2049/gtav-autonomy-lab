@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "coordinate_system": "GTA V world XYZ",
+  "points": [
+    {
+      "id": "validated_route_start_20260824",
+      "position": [-1190.5048, 251.7492, 67.5434],
+      "source": "reports/2026-08-24_navigation_mvp_and_waypoint_regression.md",
+      "notes": "Fixed spawn at the start of the successful 2026-08-24 route."
+    },
+    {
+      "id": "validated_route_target_20260824",
+      "position": [-850.0, 160.0, 65.0],
+      "source": "reports/2026-08-24_navigation_mvp_and_waypoint_regression.md",
+      "notes": "Reached within a 15 m radius after 88 messages on 2026-08-24."
+    }
+  ],
+  "validated_routes": [
+    {
+      "from": "validated_route_start_20260824",
+      "to": "validated_route_target_20260824",
+      "result": "PASS",
+      "arrival_radius_m": 15.0,
+      "messages": 88
+    }
+  ]
+}

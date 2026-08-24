@@ -8,7 +8,7 @@ class Client:
     def __init__(self, ip='127.0.0.1', port=8000, datasetPath=None, compressionLevel=0):
         self.context = zmq.Context()
         self.socket = self.context.socket(zmq.PAIR)
-        self.socket.connect("tcp://127.0.0.1:8000")
+        self.socket.connect(f"tcp://{ip}:{port}")
 
     def sendMessage(self, message):
         jsonstr = message.to_json()
@@ -24,7 +24,6 @@ class Client:
 
     def close(self):
         self.socket.close()
-
 
 
 
