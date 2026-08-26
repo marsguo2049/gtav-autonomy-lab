@@ -74,10 +74,23 @@ private:
 	const char* manualClampReason = "none";
 	float manualTargetSpeed = 0.0f;
 	float manualThrottleCap = 0.0f;
+	float manualSteeringCap = 0.0f;
+	float manualStartHeadingDegrees = 0.0f;
+	float manualTargetHeadingDegrees = 0.0f;
+	float manualCurrentHeadingDegrees = 0.0f;
+	float manualHeadingErrorDegrees = 0.0f;
+	float manualControlDisplacementMeters = 0.0f;
+	bool manualHeadingTargetReached = false;
+	const char* manualControllerState = "idle";
+	const char* manualStopReason = "none";
 	unsigned int manualControlInjectionCalls = 0;
 	unsigned int manualControlInjectionAccepted = 0;
 	unsigned int manualControlInjectionRejected = 0;
 	float manualControlMaxControlReadback = 0.0f;
+	unsigned int manualSteeringInjectionCalls = 0;
+	unsigned int manualSteeringInjectionAccepted = 0;
+	unsigned int manualSteeringInjectionRejected = 0;
+	float manualSteeringMaxAbsBiasCommand = 0.0f;
 	float manualControlPeakSpeed = 0.0f;
 	float manualControlPeakForwardSpeed = 0.0f;
 	bool manualControlCoastLogged = false;
@@ -147,6 +160,7 @@ private:
 	void parseDatasetConfig(const Value& dc, bool setDefaults);
 	void buildScenario();
 	float signedLongitudinalSpeed() const;
+	float currentHeadingDegrees() const;
 	float manualControlDisplacement() const;
 	void engageManualSafetyClamp(const char* reason);
 

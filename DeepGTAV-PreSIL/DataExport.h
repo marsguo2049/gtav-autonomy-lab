@@ -110,8 +110,24 @@ public:
 	float * manualControlThrottleCommand = nullptr;
 	float * manualControlTargetSpeed = nullptr;
 	float * manualControlThrottleCap = nullptr;
+	float * manualControlSteeringCommand = nullptr;
+	float * manualControlSteeringCap = nullptr;
+	float * manualControlStartHeadingDegrees = nullptr;
+	float * manualControlTargetHeadingDegrees = nullptr;
+	float * manualControlCurrentHeadingDegrees = nullptr;
+	float * manualControlHeadingErrorDegrees = nullptr;
+	float * manualControlDisplacementMeters = nullptr;
+	bool * manualControlHeadingTargetReached = nullptr;
+	const char ** manualControlState = nullptr;
+	const char ** manualControlStopReason = nullptr;
 	bool * manualControlActive = nullptr;
 	bool * manualControlSafetyClamped = nullptr;
+	unsigned int * manualControlThrottleInjectionCalls = nullptr;
+	unsigned int * manualControlThrottleInjectionAccepted = nullptr;
+	unsigned int * manualControlThrottleInjectionRejected = nullptr;
+	unsigned int * manualControlSteeringInjectionCalls = nullptr;
+	unsigned int * manualControlSteeringInjectionAccepted = nullptr;
+	unsigned int * manualControlSteeringInjectionRejected = nullptr;
 
 
 	//void generateSecondaryPerspectives();

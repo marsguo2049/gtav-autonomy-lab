@@ -14,6 +14,18 @@
 - Signed longitudinal-speed and native manual-controller telemetry.
 - Hash-locked one-shot actuator and bounded longitudinal feedback probes.
 - A separate attended visual profile with countdown and independent stop.
+- An offline-built, hash-locked GTA-truth bounded-heading profile with
+  normalized angle feedback, capped control-59 steering and independent stop.
+  Its first attended startup was blocked by Windows Smart App Control. The same
+  exact hash later loaded under separate authorization; its one live run moved
+  and stopped safely but control 59 yielded zero steering readback and no
+  material heading response. The stable ASI was restored.
+- An offline-only replacement changes just the steering actuator to tick-scoped
+  vehicle steer bias, with positive-left sign, a `0.25` cap and an explicit
+  neutral-bias independent stop. The final startup-only gate mapped the ASI and
+  reached ScriptHookV's main launch but did not establish TCP 8000. No control
+  probe or vehicle command ran. Steering validation was not executed because
+  the startup gate failed; the stable ASI was restored and this layer frozen.
 - Source-level safety tests for throttle, reverse, steering and hard limits.
 - Portable Python environment and publication-safe defaults.
 
@@ -31,6 +43,9 @@
 - Manual vehicles starting with the engine or drivability state unprepared.
 - Unconditional use of control 72 as a stop command; at standstill it can
   become reverse drive.
+- Startup logging now treats `fopen` failure as non-fatal and uses fixed format
+  strings. The final gate still failed before TCP 8000 was established, so this
+  source fix is unit-tested but not runtime-validated as a startup fix.
 
 ### Validated
 
@@ -45,5 +60,7 @@
 - Native GTA pause-map waypoint reading. An experimental binary introduced an
   early startup regression and was rolled back; it is not part of this stable
   publication candidate.
-- External steering, route tracking, obstacle response or sensor-driven
-  control. The validated external controller is longitudinal only.
+- Live-validated external steering, route tracking, obstacle response or
+  sensor-driven control. The validated external controller is longitudinal
+  only. Control 59 produced no material steering effect; steer-bias steering
+  validation was not executed because the startup gate failed.

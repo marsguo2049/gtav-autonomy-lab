@@ -186,14 +186,84 @@ of longitudinal control rather than evidence of steering or route autonomy.
 After the attended run, GTA was exited and the hash-verified stable
 `DeepGTAV.asi` was restored.
 
-## Roadmap
+## Offline bounded-heading implementation
 
-1. Expand and validate the reviewed road-point/route set.
-2. Feed map-click coordinates through the queued target provider.
-3. Add direction-aware stopping and bounded steering/heading control under the
-   now-validated longitudinal safety envelope.
-4. RGB/segmentation/LiDAR perception and route/obstacle policy.
-5. Vehicle/UAV mission handoff and heterogeneous-agent coordination.
+The next candidate adds only one behavior variable: capped steering from GTA
+heading truth. It does not use RGB, segmentation or LiDAR for control and does
+not plan or follow a route.
+
+`drivingMode=-3` computes heading from the vehicle forward vector as
+`atan2(-forward.x, forward.y)`, normalized to `[0, 360)`. The target is `+20°`
+from the initial heading, where positive error is vehicle-left. The current
+source uses tick-scoped `SET_VEHICLE_STEER_BIAS`, where positive bias is left,
+so the proportional command has the same sign and is capped at `0.25`.
+
+The matching `bounded_heading_probe.py` requires the installed ASI SHA256 and
+an explicit arm flag, waits for three stationary samples, then sends one arm
+message. The native controller owns all subsequent throttle/steering feedback
+and stopping. Its envelope is:
+
+- target speed `1.0 m/s`, throttle cap `0.50`;
+- target heading delta `20°`, tolerance `3°`, steering cap `0.25`;
+- maximum `5.0 s`, `1.5 m/s` and `3.0 m`;
+- unexpected reverse clamp at `-0.15 m/s`;
+- invalid/non-finite heading and error divergence clamps;
+- one activation per scenario and no control-72 injection;
+- independent neutral steer bias, `SET_VEHICLE_FORWARD_SPEED(0)` and handbrake
+  stop.
+
+Offline math/source tests cover steering sign, ±180°/360° wrapping, steering
+limits, timeout, speed/distance/reverse limits and every independent stop path.
+The candidate compiled with GTA deployment disabled and passed its offline
+math/source tests. During the first attended startup, Windows Smart App Control
+(`VerifiedAndReputableDesktop`) blocked the exact unsigned ASI before DeepGTAV
+loaded. The same exact hash later loaded on a separately authorized retry,
+without changing system security policy.
+
+The one separately authorized live run reached `0.969971 m/s`, moved
+`2.384537 m`, then independently stopped at `0.001049 m/s` on the five-second
+timeout. Throttle injection was `196 / 196`; control-59 steering calls were
+`200 / 200`, but the maximum steering readback was `0.0` and heading changed
+only `-0.004128°`. This is a safe failed result, not validated steering. The
+stable ASI was restored. Offline diagnosis now isolates the next change to the
+vehicle steering actuation primitive; any new binary requires a new hash,
+manifest and separate approval. Do not disable or bypass system security.
+
+The replacement implementation makes only that isolated actuator change:
+control 59 is no longer injected, vehicle steer bias is called every script
+tick while active, and every clamp explicitly sends zero bias before releasing
+the tick-scoped steering lock. Positive heading error and positive steer bias
+both mean left. The void native's completed-call counter is diagnostic only;
+success still requires measured GTA-truth heading change and error reduction.
+The first attended startup of that replacement mapped the ASI and reached
+ScriptHookV's `Launching main()`, but DeepGTAV never listened on TCP 8000, so
+no probe connected and no vehicle command was sent. Offline inspection found
+that the first `ScriptMain` operation used a logging helper that could call
+`fprintf` with a null file after `fopen` failure. A follow-up candidate guarded
+that failure and fixed the helper's variadic string arguments without changing
+controller behavior. Its final startup-only gate still did not establish TCP
+8000. The logging fix removes a real source defect, but it is not a confirmed
+runtime fix for the startup regression.
+
+All external-control-related tests now pass (`53 passed, 3 subtests passed`),
+the full suite is `72 passed, 1 failed, 3 subtests passed` with only the known
+unrelated bbox expectation failure, and isolated `SkipGtaDeploy=true`
+compilation passes. The startup-guard candidate is not installed in GTA. Its
+source remains validated only by offline/unit checks: the binary was
+temporarily deployed for the startup gate but never reached a steering run.
+Steering validation was not executed because the startup gate failed. The
+stable ASI was restored, and low-level external-control development is frozen
+at this checkpoint.
+
+## Frozen low-level boundary and next stage
+
+The next stage is **Multimodal Mission Planning in an Open World**. It should
+reuse the reliable sensor, mission and longitudinal-safety primitives already
+proven here and prefer GTA's native driving AI for vehicle execution. Do not
+reopen external steering unless a future high-level experiment genuinely
+requires it and explicitly authorizes reentry into this layer.
+
+See `LOW_LEVEL_CONTROL_CHECKPOINT.md` and `NEXT_SESSION_HANDOFF.md`.
 
 Native reading of GTA's pause-map waypoint is not included. A previous
 experimental plugin binary regressed startup before the navigation command was

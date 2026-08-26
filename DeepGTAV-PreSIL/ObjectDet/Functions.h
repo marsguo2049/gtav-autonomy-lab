@@ -17,15 +17,18 @@ static auto lasttime = std::chrono::high_resolution_clock::now();
 static void log(std::string str, bool override = false) {
     if ((override || DEBUG_LOGGING) && logDir != NULL) {
         FILE* f = fopen(logDir, "a");
+		if (f == NULL) {
+			return;
+		}
 		if (DEBUG_LOG_WITH_TIME) {
 			auto thistime = std::chrono::high_resolution_clock::now();
 			auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(thistime - lasttime);
-			fprintf(f, "[+%s ms] %s", std::to_string(duration.count()), str.c_str());
+			fprintf(f, "[+%s ms] %s", std::to_string(duration.count()).c_str(), str.c_str());
 			lasttime = thistime;
 
 		}
 		else {
-			fprintf(f, str.c_str());
+			fprintf(f, "%s", str.c_str());
 		}
         fprintf(f, "\n");
         fclose(f);

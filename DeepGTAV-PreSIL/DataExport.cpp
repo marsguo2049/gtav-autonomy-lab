@@ -215,12 +215,80 @@ void DataExport::buildJSONObject() {
 		manualControlThrottleCap ? *manualControlThrottleCap : 0.0f,
 		allocator);
 	d.AddMember(
+		"manualControlSteeringCommand",
+		manualControlSteeringCommand ? *manualControlSteeringCommand : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlSteeringCap",
+		manualControlSteeringCap ? *manualControlSteeringCap : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlStartHeadingDegrees",
+		manualControlStartHeadingDegrees ? *manualControlStartHeadingDegrees : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlTargetHeadingDegrees",
+		manualControlTargetHeadingDegrees ? *manualControlTargetHeadingDegrees : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlCurrentHeadingDegrees",
+		manualControlCurrentHeadingDegrees ? *manualControlCurrentHeadingDegrees : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlHeadingErrorDegrees",
+		manualControlHeadingErrorDegrees ? *manualControlHeadingErrorDegrees : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlDisplacementMeters",
+		manualControlDisplacementMeters ? *manualControlDisplacementMeters : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlHeadingTargetReached",
+		manualControlHeadingTargetReached ? *manualControlHeadingTargetReached : false,
+		allocator);
+	const char* controllerState = (manualControlState && *manualControlState)
+		? *manualControlState
+		: "unavailable";
+	Value controllerStateValue(kStringType);
+	controllerStateValue.SetString(controllerState, allocator);
+	d.AddMember("manualControlState", controllerStateValue, allocator);
+	const char* stopReason = (manualControlStopReason && *manualControlStopReason)
+		? *manualControlStopReason
+		: "none";
+	Value stopReasonValue(kStringType);
+	stopReasonValue.SetString(stopReason, allocator);
+	d.AddMember("manualControlStopReason", stopReasonValue, allocator);
+	d.AddMember(
 		"manualControlActive",
 		manualControlActive ? *manualControlActive : false,
 		allocator);
 	d.AddMember(
 		"manualControlSafetyClamped",
 		manualControlSafetyClamped ? *manualControlSafetyClamped : false,
+		allocator);
+	d.AddMember(
+		"manualControlThrottleInjectionCalls",
+		manualControlThrottleInjectionCalls ? *manualControlThrottleInjectionCalls : 0u,
+		allocator);
+	d.AddMember(
+		"manualControlThrottleInjectionAccepted",
+		manualControlThrottleInjectionAccepted ? *manualControlThrottleInjectionAccepted : 0u,
+		allocator);
+	d.AddMember(
+		"manualControlThrottleInjectionRejected",
+		manualControlThrottleInjectionRejected ? *manualControlThrottleInjectionRejected : 0u,
+		allocator);
+	d.AddMember(
+		"manualControlSteeringInjectionCalls",
+		manualControlSteeringInjectionCalls ? *manualControlSteeringInjectionCalls : 0u,
+		allocator);
+	d.AddMember(
+		"manualControlSteeringInjectionAccepted",
+		manualControlSteeringInjectionAccepted ? *manualControlSteeringInjectionAccepted : 0u,
+		allocator);
+	d.AddMember(
+		"manualControlSteeringInjectionRejected",
+		manualControlSteeringInjectionRejected ? *manualControlSteeringInjectionRejected : 0u,
 		allocator);
 	if (yawRate) d.AddMember("yawRate", 0.0, allocator);
 	if (location) d.AddMember("location", a, allocator);

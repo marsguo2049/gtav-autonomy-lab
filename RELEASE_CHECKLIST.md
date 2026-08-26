@@ -20,9 +20,11 @@
 ## Post-publication follow-up
 
 - [ ] Perform a clean native build using only documented dependency inputs.
-- [x] Run the Python pytest suite in the publication environment: `55 passed`,
-      `1 failed` in the pre-existing bounding-box conversion expectation.
-- [x] Run the navigation/manual-control release subset: `47 passed`.
+- [x] Run the Python pytest suite for the frozen low-level checkpoint:
+      `72 passed, 1 failed, 3 subtests passed`; the only failure remains the
+      pre-existing bounding-box conversion expectation.
+- [x] Run the external-control release subset:
+      `53 passed, 3 subtests passed`.
 - [ ] Resolve the pre-existing
       `test_convertBBoxesDeepGTAToYolo` expectation mismatch.
 - [x] Create the Git repository and inspect the exact staged diff.

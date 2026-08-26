@@ -9,6 +9,7 @@
 #include <cmath>
 #include <time.h>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <sstream>
 #include "Functions.h"
@@ -38,6 +39,18 @@ const float MANUAL_HARD_SPEED_LIMIT_MPS = 1.50f;
 const float MANUAL_HARD_DISPLACEMENT_LIMIT_M = 1.50f;
 const float MANUAL_UNEXPECTED_REVERSE_MPS = -0.15f;
 
+// Frozen offline implementation: the bounded heading profile (drivingMode -3)
+// adds only lateral feedback to the validated low-speed longitudinal envelope.
+// Steering validation was not executed because the final startup gate failed;
+// retaining this source does not imply a runtime-validated steering actuator.
+const double MANUAL_HEADING_CONTROL_SECONDS = 5.00;
+const float MANUAL_HEADING_DELTA_DEGREES = 20.0f;
+const float MANUAL_HEADING_TOLERANCE_DEGREES = 3.0f;
+const float MANUAL_HEADING_MAX_ERROR_DEGREES = 35.0f;
+const float MANUAL_HEADING_STEERING_GAIN = 0.02f;
+const float MANUAL_HEADING_MAX_STEERING = 0.25f;
+const float MANUAL_HEADING_HARD_DISPLACEMENT_LIMIT_M = 3.00f;
+
 // A separate, still-low-speed profile exists only for an attended visual
 // demonstration (drivingMode -2). The validated -1 probe envelope above is
 // intentionally unchanged.
@@ -51,12 +64,38 @@ float clampControl(float value, float minimum, float maximum) {
 	if (!std::isfinite(value)) return 0.0f;
 	return std::max(minimum, std::min(value, maximum));
 }
+
+float normalizeHeading360(float degrees) {
+	if (!std::isfinite(degrees)) return std::numeric_limits<float>::quiet_NaN();
+	float normalized = std::fmod(degrees, 360.0f);
+	if (normalized < 0.0f) normalized += 360.0f;
+	return normalized;
+}
+
+float normalizeHeadingError(float degrees) {
+	if (!std::isfinite(degrees)) return std::numeric_limits<float>::quiet_NaN();
+	float normalized = std::fmod(degrees + 180.0f, 360.0f);
+	if (normalized < 0.0f) normalized += 360.0f;
+	return normalized - 180.0f;
+}
 }
 
 float Scenario::signedLongitudinalSpeed() const {
 	const Vector3 forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(m_ownVehicle);
 	const Vector3 velocity = ENTITY::GET_ENTITY_VELOCITY(m_ownVehicle);
 	return forward.x * velocity.x + forward.y * velocity.y + forward.z * velocity.z;
+}
+
+float Scenario::currentHeadingDegrees() const {
+	const Vector3 forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(m_ownVehicle);
+	const float horizontalNormSquared = forward.x * forward.x + forward.y * forward.y;
+	if (!std::isfinite(horizontalNormSquared) || horizontalNormSquared < 0.25f) {
+		return std::numeric_limits<float>::quiet_NaN();
+	}
+	// GTA's heading convention is 0 degrees along +Y. Positive heading turns
+	// toward -X (left in the local vehicle frame).
+	return normalizeHeading360(
+		std::atan2(-forward.x, forward.y) * 180.0f / 3.14159265358979323846f);
 }
 
 float Scenario::manualControlDisplacement() const {
@@ -68,24 +107,47 @@ float Scenario::manualControlDisplacement() const {
 
 void Scenario::engageManualSafetyClamp(const char* reason) {
 	if (manualSafetyClamped) return;
+	if (_drivingMode == -3 && m_ownVehicle != 0) {
+		VEHICLE::SET_VEHICLE_STEER_BIAS(m_ownVehicle, 0.0f);
+	}
 	manualSafetyClamped = true;
 	manualControlActive = false;
 	manualClampReason = reason;
+	manualControllerState = "clamped";
+	manualStopReason = reason;
 	currentThrottle = 0.0f;
 	currentBrake = 0.0f;
 	currentSteering = 0.0f;
 
 	std::ostringstream detail;
+	const Vector3 position = ENTITY::GET_ENTITY_COORDS(m_ownVehicle, TRUE);
 	detail << "reason=" << manualClampReason
+		<< ",origin_x=" << manualControlOrigin.x
+		<< ",origin_y=" << manualControlOrigin.y
+		<< ",origin_z=" << manualControlOrigin.z
+		<< ",position_x=" << position.x
+		<< ",position_y=" << position.y
+		<< ",position_z=" << position.z
 		<< ",speed_mps=" << ENTITY::GET_ENTITY_SPEED(m_ownVehicle)
 		<< ",signed_longitudinal_mps=" << signedLongitudinalSpeed()
 		<< ",displacement_m=" << (manualControlStarted ? manualControlDisplacement() : 0.0f)
+		<< ",start_heading_degrees=" << manualStartHeadingDegrees
+		<< ",target_heading_degrees=" << manualTargetHeadingDegrees
+		<< ",current_heading_degrees=" << manualCurrentHeadingDegrees
+		<< ",heading_error_degrees=" << manualHeadingErrorDegrees
+		<< ",throttle_command=" << currentThrottle
+		<< ",steering_command=" << currentSteering
+		<< ",controller_state=" << manualControllerState
 		<< ",peak_speed_mps=" << manualControlPeakSpeed
 		<< ",peak_forward_mps=" << manualControlPeakForwardSpeed
 		<< ",injection_calls=" << manualControlInjectionCalls
 		<< ",injection_accepted=" << manualControlInjectionAccepted
 		<< ",injection_rejected=" << manualControlInjectionRejected
 		<< ",max_control_readback=" << manualControlMaxControlReadback
+		<< ",steering_injection_calls=" << manualSteeringInjectionCalls
+		<< ",steering_injection_accepted=" << manualSteeringInjectionAccepted
+		<< ",steering_injection_rejected=" << manualSteeringInjectionRejected
+		<< ",max_abs_steering_bias_command=" << manualSteeringMaxAbsBiasCommand
 		<< ",player_control_on=" << PLAYER::IS_PLAYER_CONTROL_ON(player)
 		<< ",is_driver=" << (VEHICLE::GET_PED_IN_VEHICLE_SEAT(m_ownVehicle, -1) == ped)
 		<< ",engine_on=" << VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)
@@ -253,8 +315,24 @@ void Scenario::parseDatasetConfig(const Value& dc, bool setDefaults) {
 	exporter.manualControlThrottleCommand = &currentThrottle;
 	exporter.manualControlTargetSpeed = &manualTargetSpeed;
 	exporter.manualControlThrottleCap = &manualThrottleCap;
+	exporter.manualControlSteeringCommand = &currentSteering;
+	exporter.manualControlSteeringCap = &manualSteeringCap;
+	exporter.manualControlStartHeadingDegrees = &manualStartHeadingDegrees;
+	exporter.manualControlTargetHeadingDegrees = &manualTargetHeadingDegrees;
+	exporter.manualControlCurrentHeadingDegrees = &manualCurrentHeadingDegrees;
+	exporter.manualControlHeadingErrorDegrees = &manualHeadingErrorDegrees;
+	exporter.manualControlDisplacementMeters = &manualControlDisplacementMeters;
+	exporter.manualControlHeadingTargetReached = &manualHeadingTargetReached;
+	exporter.manualControlState = &manualControllerState;
+	exporter.manualControlStopReason = &manualStopReason;
 	exporter.manualControlActive = &manualControlActive;
 	exporter.manualControlSafetyClamped = &manualSafetyClamped;
+	exporter.manualControlThrottleInjectionCalls = &manualControlInjectionCalls;
+	exporter.manualControlThrottleInjectionAccepted = &manualControlInjectionAccepted;
+	exporter.manualControlThrottleInjectionRejected = &manualControlInjectionRejected;
+	exporter.manualControlSteeringInjectionCalls = &manualSteeringInjectionCalls;
+	exporter.manualControlSteeringInjectionAccepted = &manualSteeringInjectionAccepted;
+	exporter.manualControlSteeringInjectionRejected = &manualSteeringInjectionRejected;
 	//exporter.instance_index = &instance_index;
 }
 
@@ -352,10 +430,23 @@ void Scenario::start(const Value& sc, const Value& dc) {
 	manualClampReason = "none";
 	manualTargetSpeed = 0.0f;
 	manualThrottleCap = 0.0f;
+	manualSteeringCap = 0.0f;
+	manualStartHeadingDegrees = 0.0f;
+	manualTargetHeadingDegrees = 0.0f;
+	manualCurrentHeadingDegrees = 0.0f;
+	manualHeadingErrorDegrees = 0.0f;
+	manualControlDisplacementMeters = 0.0f;
+	manualHeadingTargetReached = false;
+	manualControllerState = "waiting_for_arm";
+	manualStopReason = "none";
 	manualControlInjectionCalls = 0;
 	manualControlInjectionAccepted = 0;
 	manualControlInjectionRejected = 0;
 	manualControlMaxControlReadback = 0.0f;
+	manualSteeringInjectionCalls = 0;
+	manualSteeringInjectionAccepted = 0;
+	manualSteeringInjectionRejected = 0;
+	manualSteeringMaxAbsBiasCommand = 0.0f;
 	manualControlPeakSpeed = 0.0f;
 	manualControlPeakForwardSpeed = 0.0f;
 	manualControlCoastLogged = false;
@@ -395,11 +486,18 @@ void Scenario::run() {
 			const std::chrono::steady_clock::time_point commandNow = std::chrono::steady_clock::now();
 			const double commandAgeSeconds = std::chrono::duration<double>(commandNow - lastManualCommand).count();
 			const bool visualDemoProfile = _drivingMode == -2;
-			const double controlSeconds = visualDemoProfile ? MANUAL_DEMO_CONTROL_SECONDS : MANUAL_CONTROL_SECONDS;
-			const double coastSeconds = visualDemoProfile ? MANUAL_DEMO_COAST_SECONDS : MANUAL_COAST_SECONDS;
+			const bool headingControlProfile = _drivingMode == -3;
+			const double controlSeconds = headingControlProfile
+				? MANUAL_HEADING_CONTROL_SECONDS
+				: (visualDemoProfile ? MANUAL_DEMO_CONTROL_SECONDS : MANUAL_CONTROL_SECONDS);
+			const double coastSeconds = headingControlProfile
+				? 0.0
+				: (visualDemoProfile ? MANUAL_DEMO_COAST_SECONDS : MANUAL_COAST_SECONDS);
 			const float targetSpeed = visualDemoProfile ? MANUAL_DEMO_TARGET_SPEED_MPS : MANUAL_TARGET_SPEED_MPS;
 			const float hardSpeedLimit = visualDemoProfile ? MANUAL_DEMO_HARD_SPEED_LIMIT_MPS : MANUAL_HARD_SPEED_LIMIT_MPS;
-			const float hardDisplacementLimit = visualDemoProfile ? MANUAL_DEMO_HARD_DISPLACEMENT_LIMIT_M : MANUAL_HARD_DISPLACEMENT_LIMIT_M;
+			const float hardDisplacementLimit = headingControlProfile
+				? MANUAL_HEADING_HARD_DISPLACEMENT_LIMIT_M
+				: (visualDemoProfile ? MANUAL_DEMO_HARD_DISPLACEMENT_LIMIT_M : MANUAL_HARD_DISPLACEMENT_LIMIT_M);
 			// The one-shot Python message only arms the bounded native controller.
 			// Once armed, its own time/speed/distance limits remain authoritative
 			// even if the client disappears.
@@ -445,9 +543,24 @@ void Scenario::run() {
 					engageManualSafetyClamp("vehicle_not_stationary");
 				}
 				else {
+					const float initialHeading = headingControlProfile ? currentHeadingDegrees() : 0.0f;
+					if (headingControlProfile && !std::isfinite(initialHeading)) {
+						engageManualSafetyClamp("invalid_initial_heading");
+						return;
+					}
 					const BOOL engineWasOn = VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle);
 					manualThrottleCap = currentThrottle;
+					manualSteeringCap = headingControlProfile ? std::fabs(currentSteering) : 0.0f;
 					manualTargetSpeed = targetSpeed;
+					manualStartHeadingDegrees = initialHeading;
+					manualTargetHeadingDegrees = headingControlProfile
+						? normalizeHeading360(initialHeading + MANUAL_HEADING_DELTA_DEGREES)
+						: 0.0f;
+					manualCurrentHeadingDegrees = initialHeading;
+					manualHeadingErrorDegrees = headingControlProfile
+						? normalizeHeadingError(manualTargetHeadingDegrees - initialHeading)
+						: 0.0f;
+					manualControllerState = "active";
 					manualControlStarted = true;
 					manualControlActive = true;
 					manualControlConsumed = true;
@@ -457,9 +570,15 @@ void Scenario::run() {
 					VEHICLE::SET_VEHICLE_ENGINE_ON(m_ownVehicle, TRUE, TRUE, FALSE);
 					VEHICLE::SET_VEHICLE_HANDBRAKE(m_ownVehicle, FALSE);
 					std::ostringstream detail;
-					detail << "profile=" << (visualDemoProfile ? "visual_demo" : "validation")
+					detail << "profile=" << (headingControlProfile ? "bounded_heading" : (visualDemoProfile ? "visual_demo" : "validation"))
 						<< ",target_speed_mps=" << manualTargetSpeed
 						<< ",throttle_cap=" << manualThrottleCap
+						<< ",steering_cap=" << manualSteeringCap
+						<< ",start_heading_degrees=" << manualStartHeadingDegrees
+						<< ",target_heading_degrees=" << manualTargetHeadingDegrees
+						<< ",initial_heading_error_degrees=" << manualHeadingErrorDegrees
+						<< ",heading_tolerance_degrees=" << MANUAL_HEADING_TOLERANCE_DEGREES
+						<< ",heading_max_error_degrees=" << MANUAL_HEADING_MAX_ERROR_DEGREES
 						<< ",throttle_feedforward=" << MANUAL_THROTTLE_FEEDFORWARD
 						<< ",throttle_proportional_gain=" << MANUAL_THROTTLE_PROPORTIONAL_GAIN
 						<< ",control_seconds=" << controlSeconds
@@ -482,15 +601,70 @@ void Scenario::run() {
 				const float speed = ENTITY::GET_ENTITY_SPEED(m_ownVehicle);
 				const float signedSpeed = signedLongitudinalSpeed();
 				const float displacement = manualControlDisplacement();
+				manualControlDisplacementMeters = displacement;
 				manualControlPeakSpeed = std::max(manualControlPeakSpeed, speed);
 				manualControlPeakForwardSpeed = std::max(manualControlPeakForwardSpeed, signedSpeed);
 				if (speed >= hardSpeedLimit) engageManualSafetyClamp("hard_speed_limit");
 				else if (displacement >= hardDisplacementLimit) engageManualSafetyClamp("hard_displacement_limit");
 				else if (signedSpeed <= MANUAL_UNEXPECTED_REVERSE_MPS) engageManualSafetyClamp("unexpected_reverse_motion");
+				else if (headingControlProfile) {
+					manualCurrentHeadingDegrees = currentHeadingDegrees();
+					manualHeadingErrorDegrees = normalizeHeadingError(
+						manualTargetHeadingDegrees - manualCurrentHeadingDegrees);
+					if (!std::isfinite(manualCurrentHeadingDegrees) || !std::isfinite(manualHeadingErrorDegrees)) {
+						engageManualSafetyClamp("invalid_heading_telemetry");
+					}
+					else if (std::fabs(manualHeadingErrorDegrees) > MANUAL_HEADING_MAX_ERROR_DEGREES) {
+						engageManualSafetyClamp("heading_error_diverged");
+					}
+					else if (std::fabs(manualHeadingErrorDegrees) <= MANUAL_HEADING_TOLERANCE_DEGREES) {
+						manualHeadingTargetReached = true;
+						engageManualSafetyClamp("heading_tolerance_reached");
+					}
+					else if (controlAgeSeconds >= controlSeconds) {
+						engageManualSafetyClamp("heading_control_timeout");
+					}
+					else {
+						const float speedError = manualTargetSpeed - signedSpeed;
+						currentThrottle = speedError <= 0.03f
+							? 0.0f
+							: clampControl(
+								MANUAL_THROTTLE_FEEDFORWARD +
+									MANUAL_THROTTLE_PROPORTIONAL_GAIN * speedError,
+								0.0f,
+								manualThrottleCap);
+						// Positive heading error means the target is left. Vehicle steer bias
+						// also uses positive values for left, so no sign inversion is needed.
+						currentSteering = clampControl(
+							MANUAL_HEADING_STEERING_GAIN * manualHeadingErrorDegrees,
+							-manualSteeringCap,
+							manualSteeringCap);
+						const Vector3 position = ENTITY::GET_ENTITY_COORDS(m_ownVehicle, TRUE);
+						std::ostringstream detail;
+						detail << "origin_x=" << manualControlOrigin.x
+							<< ",origin_y=" << manualControlOrigin.y
+							<< ",origin_z=" << manualControlOrigin.z
+							<< ",position_x=" << position.x
+							<< ",position_y=" << position.y
+							<< ",position_z=" << position.z
+							<< ",start_heading_degrees=" << manualStartHeadingDegrees
+							<< ",target_heading_degrees=" << manualTargetHeadingDegrees
+							<< ",current_heading_degrees=" << manualCurrentHeadingDegrees
+							<< ",heading_error_degrees=" << manualHeadingErrorDegrees
+							<< ",throttle_command=" << currentThrottle
+							<< ",steering_command=" << currentSteering
+							<< ",signed_longitudinal_mps=" << signedSpeed
+							<< ",displacement_m=" << displacement
+							<< ",controller_state=" << manualControllerState
+							<< ",control_age_seconds=" << controlAgeSeconds;
+						deepgtav_diag::write("manual_control.heading_sample", "sample", detail.str());
+					}
+				}
 				else if (controlAgeSeconds >= controlSeconds + coastSeconds) engageManualSafetyClamp("control_window_complete");
 				else if (controlAgeSeconds >= controlSeconds) {
 					currentThrottle = 0.0f;
 					manualControlActive = false;
+					manualControllerState = "coasting";
 					if (!manualControlCoastLogged) {
 						std::ostringstream detail;
 						detail << "age_seconds=" << controlAgeSeconds
@@ -506,16 +680,13 @@ void Scenario::run() {
 				}
 				else {
 					const float speedError = manualTargetSpeed - signedSpeed;
-					if (speedError <= 0.03f) {
-						currentThrottle = 0.0f;
-					}
-					else {
-						currentThrottle = clampControl(
+					currentThrottle = speedError <= 0.03f
+						? 0.0f
+						: clampControl(
 							MANUAL_THROTTLE_FEEDFORWARD +
 								MANUAL_THROTTLE_PROPORTIONAL_GAIN * speedError,
 							0.0f,
 							manualThrottleCap);
-					}
 				}
 			}
 
@@ -545,6 +716,24 @@ void Scenario::run() {
 						<< ",engine_on=" << VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)
 						<< ",driveable=" << VEHICLE::IS_VEHICLE_DRIVEABLE(m_ownVehicle, FALSE);
 					deepgtav_diag::write("manual_control.injection", "first_call", detail.str());
+				}
+			}
+			if (headingControlProfile && !manualSafetyClamped && manualControlActive && currentSteering != 0.0f) {
+				// SET_VEHICLE_STEER_BIAS is tick-scoped: +1 is full left, -1 full right,
+				// and stopping the calls releases the lock. Completion of this void native
+				// is logged separately from the GTA-truth heading response used for acceptance.
+				VEHICLE::SET_VEHICLE_STEER_BIAS(m_ownVehicle, currentSteering);
+				++manualSteeringInjectionCalls;
+				++manualSteeringInjectionAccepted;
+				manualSteeringMaxAbsBiasCommand = std::max(
+					manualSteeringMaxAbsBiasCommand,
+					std::fabs(currentSteering));
+				if (manualSteeringInjectionCalls == 1) {
+					std::ostringstream detail;
+					detail << "actuator=vehicle_steer_bias"
+						<< ",bias_command=" << currentSteering
+						<< ",heading_error_degrees=" << manualHeadingErrorDegrees;
+					deepgtav_diag::write("manual_control.steering_bias", "first_call", detail.str());
 				}
 			}
 		}
@@ -609,12 +798,27 @@ void Scenario::setCommands(float throttle, float brake, float steering) {
 	const float requestedThrottle = clampControl(throttle, 0.0f, MANUAL_MAX_THROTTLE);
 	const float requestedBrake = clampControl(brake, 0.0f, 1.0f);
 	const float requestedSteering = clampControl(steering, -1.0f, 1.0f);
-	if (requestedBrake > 0.0f || requestedSteering != 0.0f) {
-		engageManualSafetyClamp(requestedBrake > 0.0f ? "control_72_rejected" : "steering_rejected");
+	const bool headingControlProfile = _drivingMode == -3;
+	if (manualControlConsumed && (requestedThrottle > 0.0f || requestedSteering != 0.0f)) {
+		currentThrottle = 0.0f;
+		currentSteering = 0.0f;
+		deepgtav_diag::write("manual_control.closed_loop", "rejected", "reason=one_controller_per_scenario_limit");
+		return;
+	}
+	if (requestedBrake > 0.0f) {
+		engageManualSafetyClamp("control_72_rejected");
+	}
+	else if (!headingControlProfile && requestedSteering != 0.0f) {
+		engageManualSafetyClamp("steering_rejected");
+	}
+	else if (headingControlProfile && requestedSteering <= 0.001f) {
+		engageManualSafetyClamp("heading_steering_arm_invalid");
 	}
 	currentThrottle = (!manualSafetyClamped && !manualControlConsumed) ? requestedThrottle : 0.0f;
 	currentBrake = 0.0f;
-	currentSteering = 0.0f;
+	currentSteering = (!manualSafetyClamped && !manualControlConsumed && headingControlProfile)
+		? clampControl(requestedSteering, 0.0f, MANUAL_HEADING_MAX_STEERING)
+		: 0.0f;
 	lastManualCommand = std::chrono::steady_clock::now();
 	hasReceivedManualCommand = true;
 
@@ -623,6 +827,8 @@ void Scenario::setCommands(float throttle, float brake, float steering) {
 		<< ",requested_brake=" << requestedBrake
 		<< ",requested_steering=" << requestedSteering
 		<< ",accepted_throttle_cap=" << currentThrottle
+		<< ",accepted_steering_cap=" << currentSteering
+		<< ",profile=" << (headingControlProfile ? "bounded_heading" : "longitudinal")
 		<< ",safety_clamped=" << manualSafetyClamped;
 	deepgtav_diag::write("manual_control.command", "received", detail.str());
 }

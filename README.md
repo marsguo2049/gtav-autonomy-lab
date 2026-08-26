@@ -22,6 +22,7 @@ The repository currently provides:
 - JSONL task telemetry with arrival, timeout and stationary-vehicle detection;
 - signed longitudinal-speed and native controller-state telemetry;
 - a bounded straight-line longitudinal feedback controller;
+- an offline-built GTA-truth bounded-heading candidate and hash-locked probe;
 - bounded test runs with clean ZeroMQ shutdown.
 
 ### Validated milestones
@@ -32,6 +33,37 @@ The repository currently provides:
 | Reviewed-road multi-target tasks | GTA built-in driving AI | 4 / 4 reached |
 | Bounded longitudinal feedback | External Python → ZeroMQ → DeepGTAV path | PASS |
 | Attended low-speed visual run | External longitudinal controller | 4.944 m, stopped at 0.00 m/s |
+
+### Frozen checkpoint
+
+**PROVEN**
+
+- the RGB, bounding-box, segmentation and LiDAR sensor chain;
+- bounded mission execution using GTA's native driving AI where applicable;
+- external low-speed longitudinal control with signed-speed throttle feedback;
+- timeout, speed, distance, reverse and disconnect-safe native stopping.
+
+**NOT PROVEN**
+
+- external steering or self-owned route tracking;
+- external autonomous driving;
+- RGB/LiDAR/segmentation-driven vehicle control.
+
+**FROZEN**
+
+- DeepGTAV low-level external-control development is frozen at this checkpoint.
+
+**NEXT**
+
+- Multimodal Mission Planning in an Open World;
+- reuse the reliable action primitives already established here;
+- prefer GTA's native driving AI for vehicle execution;
+- do not reopen steering unless a future high-level experiment genuinely
+  requires it.
+
+See the [low-level control checkpoint](docs/LOW_LEVEL_CONTROL_CHECKPOINT.md)
+and [next-session handoff](docs/NEXT_SESSION_HANDOFF.md) for the exact evidence
+and reentry rule.
 
 The sensor stability matrix passed in the tested environment:
 
@@ -65,6 +97,26 @@ The second path proves bounded external longitudinal control, not end-to-end
 autonomy. Steering, route tracking, obstacle response and RGB/LiDAR-driven
 decisions are not yet validated. A map picker remains an input adapter rather
 than the current priority.
+
+An additional `drivingMode=-3` implementation targets a relative `+20°` heading
+change using the GTA forward-vector truth, a `1.0 m/s` longitudinal target and
+steering capped at `0.25`. Native time, speed, displacement, reverse and
+heading-error limits remain authoritative after the single hash-locked arm
+message, and every termination path uses an independent zero-speed, neutral
+steering-bias and handbrake clamp.
+
+The first control-59 candidate loaded on an authorized retry, moved forward and
+stopped safely, but all 200 steering calls produced zero axis readback and no
+material heading response. The stable ASI was restored. The replacement source
+uses tick-scoped vehicle steer bias (`+` left, `-` right) while retaining every
+other control and safety parameter. It passes offline tests and isolated
+`SkipGtaDeploy=true` compilation. The final candidate was temporarily deployed
+for a startup-only gate: the ASI mapped and ScriptHookV launched its main
+function, but DeepGTAV did not listen on TCP 8000. No probe connected and no
+vehicle command was sent. **Steering validation was not executed because the
+startup gate failed.** The stable ASI was restored and low-level development
+was frozen. The source remaining in this repository is not a runtime-validated
+steering implementation.
 
 ## Repository layout
 
@@ -145,5 +197,6 @@ The derivative source is distributed under GPL-3.0; see [LICENSE](LICENSE).
 RGB、目标框、语义分割、LiDAR 和车辆真值数据，以及有超时保护的目标任务。
 仓库不包含 GTA 游戏文件、生成数据或第三方二进制。定点导航基线仍使用 GTA
 内置驾驶 AI；独立的 Python → ZeroMQ → DeepGTAV 低速纵向闭环已经验证，可
-自动降低油门并停车。转向、路线跟踪、避障和 RGB/LiDAR 感知闭环仍属于后续
-里程碑。
+自动降低油门并停车。外部转向、路线跟踪、避障和 RGB/LiDAR 感知闭环尚未
+验证；由于最终候选未通过启动门，转向验证没有执行。当前 low-level control
+已经冻结，下一阶段是复用可靠动作原语的开放世界多模态任务规划。
