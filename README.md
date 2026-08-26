@@ -1,8 +1,8 @@
 # GTAV Autonomy Lab
 
 A research-oriented GTA V Legacy + DeepGTAV environment for stable RGB,
-2D bounding-box, semantic-segmentation and LiDAR streaming, plus bounded
-point-to-point navigation experiments.
+2D bounding-box, semantic-segmentation and LiDAR streaming, bounded target
+tasks, and hash-locked low-speed external-control experiments.
 
 This repository contains source code and reproducibility documentation only.
 It does **not** contain GTA V files, save games, ScriptHookV binaries, generated
@@ -10,7 +10,7 @@ datasets or other proprietary assets.
 
 ## Status
 
-The current stable baseline provides:
+The repository currently provides:
 
 - RGB frames and vehicle/camera ground truth over ZeroMQ;
 - 2D bounding boxes and semantic segmentation;
@@ -20,7 +20,18 @@ The current stable baseline provides:
 - fixed-start, fixed-target navigation with automatic arrival detection;
 - reusable fixed/random/queued target providers and bounded task states;
 - JSONL task telemetry with arrival, timeout and stationary-vehicle detection;
+- signed longitudinal-speed and native controller-state telemetry;
+- a bounded straight-line longitudinal feedback controller;
 - bounded test runs with clean ZeroMQ shutdown.
+
+### Validated milestones
+
+| Capability | Controller | Result |
+|---|---|---:|
+| Deterministic point-to-point navigation | GTA built-in driving AI | target reached after 88 messages |
+| Reviewed-road multi-target tasks | GTA built-in driving AI | 4 / 4 reached |
+| Bounded longitudinal feedback | External Python → ZeroMQ → DeepGTAV path | PASS |
+| Attended low-speed visual run | External longitudinal controller | 4.944 m, stopped at 0.00 m/s |
 
 The sensor stability matrix passed in the tested environment:
 
@@ -33,16 +44,27 @@ The sensor stability matrix passed in the tested environment:
 | E | All sensors, recording toggled every 10 messages | 600 / 600 |
 
 A deterministic navigation run reached its target radius after 88 messages,
-with sensor data present in 87 messages.
+with sensor data present in 87 messages. A seeded four-target run selected only
+reviewed road points and reached all four targets.
 
 ## What “autonomy” means here
 
-The validated point-to-point demo currently uses GTA's built-in driving AI.
-The sensors observe the environment and provide training/evaluation ground
-truth; they do not yet directly control steering, throttle or braking.
+There are two distinct validated paths:
 
-Planned work is to add a Python-side map picker, then external vehicle control,
-learned perception and finally heterogeneous vehicle/UAV coordination.
+1. Point-to-point target tasks use GTA's built-in driving AI for steering,
+   throttle, braking and path finding. This validates task dispatch, target
+   providers, arrival/failure states and telemetry.
+2. A separate hash-locked diagnostic uses Python → ZeroMQ → DeepGTAV to arm a
+   native low-speed longitudinal feedback controller. The accepted run reached
+   `0.928 m/s`, moved `1.494 m`, reduced throttle as speed rose, and stopped at
+   `0.0023 m/s`. An attended visual profile moved `4.944 m`, reached
+   `1.901 m/s` (`6.84 km/h`) and stopped at `0.00 m/s`; all `230 / 230`
+   native accelerator injections were accepted.
+
+The second path proves bounded external longitudinal control, not end-to-end
+autonomy. Steering, route tracking, obstacle response and RGB/LiDAR-driven
+decisions are not yet validated. A map picker remains an input adapter rather
+than the current priority.
 
 ## Repository layout
 
@@ -90,8 +112,15 @@ sensor extraction even though normal gameplay still works.
    ```
 
 See [Navigation](docs/NAVIGATION.md) for deterministic start/target examples
-and the target-task runner. The runner deliberately uses GTA's built-in AI as
-its baseline controller; it does not claim sensor-driven steering control.
+and the target-task runner, plus the external-control safety envelope and
+validation results. The repository ships source only; live actuator probes
+require a locally built binary whose SHA256 is supplied explicitly.
+
+Run the Python test suite from `VPilot` before building or deploying changes:
+
+```powershell
+python -m pytest
+```
 
 ## Safety and scope
 
@@ -113,6 +142,8 @@ The derivative source is distributed under GPL-3.0; see [LICENSE](LICENSE).
 ## 中文简介
 
 本仓库用于 GTA V Legacy 故事模式下的自动驾驶与感知研究，提供稳定的
-RGB、目标框、语义分割、LiDAR 和车辆真值数据，以及有超时保护的定点导航
-实验。仓库不包含 GTA 游戏文件、生成数据或第三方二进制。当前车辆导航由
-GTA 内置驾驶 AI 完成；使用传感器直接控制车辆属于后续开发阶段。
+RGB、目标框、语义分割、LiDAR 和车辆真值数据，以及有超时保护的目标任务。
+仓库不包含 GTA 游戏文件、生成数据或第三方二进制。定点导航基线仍使用 GTA
+内置驾驶 AI；独立的 Python → ZeroMQ → DeepGTAV 低速纵向闭环已经验证，可
+自动降低油门并停车。转向、路线跟踪、避障和 RGB/LiDAR 感知闭环仍属于后续
+里程碑。

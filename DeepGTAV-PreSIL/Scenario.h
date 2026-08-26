@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdlib.h>
+#include <chrono>
 #include <ctime>
 
 #include "lib/script.h"
@@ -61,6 +62,25 @@ private:
 	float currentThrottle = 0.0;
 	float currentBrake = 0.0;
 	float currentSteering = 0.0;
+	std::chrono::steady_clock::time_point lastManualCommand;
+	bool hasReceivedManualCommand = false;
+	bool manualCommandWatchdogEngaged = false;
+	std::chrono::steady_clock::time_point manualControlStartedAt;
+	Vector3 manualControlOrigin = {};
+	bool manualControlStarted = false;
+	bool manualControlActive = false;
+	bool manualControlConsumed = false;
+	bool manualSafetyClamped = false;
+	const char* manualClampReason = "none";
+	float manualTargetSpeed = 0.0f;
+	float manualThrottleCap = 0.0f;
+	unsigned int manualControlInjectionCalls = 0;
+	unsigned int manualControlInjectionAccepted = 0;
+	unsigned int manualControlInjectionRejected = 0;
+	float manualControlMaxControlReadback = 0.0f;
+	float manualControlPeakSpeed = 0.0f;
+	float manualControlPeakForwardSpeed = 0.0f;
+	bool manualControlCoastLogged = false;
 
 
 	std::clock_t lastSafetyCheck;
@@ -126,6 +146,9 @@ private:
 	void parseScenarioConfig(const Value& sc, bool setDefaults);
 	void parseDatasetConfig(const Value& dc, bool setDefaults);
 	void buildScenario();
+	float signedLongitudinalSpeed() const;
+	float manualControlDisplacement() const;
+	void engageManualSafetyClamp(const char* reason);
 
     void drawBoxes(Vector3 BLL, Vector3 FUR, Vector3 dim, Vector3 upVector, Vector3 rightVector, Vector3 forwardVector, Vector3 position, int colour);
     void createVehicles();

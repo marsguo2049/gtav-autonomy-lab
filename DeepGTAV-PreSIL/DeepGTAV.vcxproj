@@ -102,7 +102,7 @@
       <AdditionalLibraryDirectories>$(GTAVisionLib);%(AdditionalLibraryDirectories);$(OpenCV_DIR)x64\vc15\lib</AdditionalLibraryDirectories>
       <DelayLoadDLLs>opencv_world343.dll</DelayLoadDLLs>
     </Link>
-    <PostBuildEvent>
+    <PostBuildEvent Condition="'$(SkipGtaDeploy)'!='true'">
       <Command>copy /Y "..\zeromq-4.3.3\build\bin\Debug\libzmq-v141-mt-gd-4_3_3.dll" "$(OutDir)"
 copy "bin\Release\DeepGTAV*" "$(GTAV_INSTALL_DIR)"</Command>
     </PostBuildEvent>

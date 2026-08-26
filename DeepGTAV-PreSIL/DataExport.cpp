@@ -198,7 +198,30 @@ void DataExport::buildJSONObject() {
 	if (throttle) d.AddMember("throttle", 0.0, allocator);
 	if (brake) d.AddMember("brake", 0.0, allocator);
 	if (steering) d.AddMember("steering", 0.0, allocator);
-	if (speed) d.AddMember("speed", 0.0, allocator);
+	if (speed) {
+		d.AddMember("speed", 0.0, allocator);
+		d.AddMember("signedLongitudinalSpeed", 0.0, allocator);
+	}
+	d.AddMember(
+		"manualControlThrottleCommand",
+		manualControlThrottleCommand ? *manualControlThrottleCommand : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlTargetSpeed",
+		manualControlTargetSpeed ? *manualControlTargetSpeed : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlThrottleCap",
+		manualControlThrottleCap ? *manualControlThrottleCap : 0.0f,
+		allocator);
+	d.AddMember(
+		"manualControlActive",
+		manualControlActive ? *manualControlActive : false,
+		allocator);
+	d.AddMember(
+		"manualControlSafetyClamped",
+		manualControlSafetyClamped ? *manualControlSafetyClamped : false,
+		allocator);
 	if (yawRate) d.AddMember("yawRate", 0.0, allocator);
 	if (location) d.AddMember("location", a, allocator);
 	if (time) d.AddMember("time", a, allocator);
@@ -598,6 +621,10 @@ void DataExport::exportSteering() {
 
 void DataExport::exportSpeed() {
 	d["speed"] = ENTITY::GET_ENTITY_SPEED(*m_ownVehicle);
+	const Vector3 forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(*m_ownVehicle);
+	const Vector3 velocity = ENTITY::GET_ENTITY_VELOCITY(*m_ownVehicle);
+	d["signedLongitudinalSpeed"] =
+		forward.x * velocity.x + forward.y * velocity.y + forward.z * velocity.z;
 }
 
 void DataExport::exportYawRate() {
@@ -664,4 +691,3 @@ void DataExport::exportCameraAngle() {
 //void DataExport::exportWeather() {
 //	d["Weather"] = ...;
 //}
-

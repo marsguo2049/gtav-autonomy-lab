@@ -1,8 +1,10 @@
 # Navigation
 
-The current validated controller is GTA's built-in driving AI, invoked through
-DeepGTAV's existing `GoToLocation` message. Sensor outputs are observations and
-ground truth; they are not yet the policy controlling the vehicle.
+The target-task navigation baseline uses GTA's built-in driving AI through
+DeepGTAV's existing `GoToLocation` message. A separate bounded external
+longitudinal controller has also been validated through Python → ZeroMQ →
+DeepGTAV, but it does not steer or follow routes. Sensor outputs remain
+observations and ground truth rather than the driving policy.
 
 ## Bounded wandering presentation
 
@@ -78,11 +80,118 @@ GTA's built-in AI through `GoToLocation`. A later sensor-driven controller can
 replace that command executor while retaining the same target providers,
 task states and result format.
 
+## External-control probe safety lock
+
+`manual_control_probe.py` is currently blocked from live execution. A minimal
+standalone ScriptHookV experiment on GTA V Legacy 1.0.3586 proved that external
+input can move the vehicle, but also disproved the probe's stop assumption:
+control 72 (`INPUT_VEH_BRAKE`) becomes reverse drive when the vehicle is at a
+standstill. Sending value `1.0` as an unconditional fail-safe can therefore
+accelerate backwards rather than stop.
+
+The preserved run log is
+`VPilot/logs/manual_control/actuator_probe_20260825_152414.log`. Do not re-enable
+the Python probe until all of the following exist:
+
+1. signed longitudinal-speed telemetry;
+2. direction-aware forward/reverse pedal semantics;
+3. an independently tested speed/time safety clamp;
+4. a single-pulse trial with a per-process trial limit;
+5. neutral-on-timeout behavior (both pedal controls released).
+
+This result confirms an actuator path, not a safe closed-loop controller.
+
+A follow-up standalone ScriptHookV probe then validated a direction-safe
+forward pulse. It injected only control 71 at `0.50` for `300 ms`, permitted
+one accepted trial per GTA process, measured signed longitudinal speed, and
+used an independent low-speed clamp rather than control 72. The single trial
+reached `0.9328 m/s`, moved `0.2990 m`, and ended at `0.0000 m/s` with result
+`clamped_stopped`. Its log is
+`VPilot/logs/manual_control/actuator_probe_safe_20260825_162641.log`.
+
+This proves that ScriptHookV can drive the wheels safely under a tightly
+bounded diagnostic. It does not yet prove the full Python -> ZeroMQ ->
+DeepGTAV command path at the effective input amplitude, so the Python probe
+remains safety-locked.
+
+The full Python -> ZeroMQ -> DeepGTAV -> GTA control-71 path has now been
+validated under the one-pulse envelope. The best bounded pulse reached
+`0.12491 m/s` signed forward speed, moved `0.020687 m`, did not reverse, and
+finished at zero speed. This proves command delivery and mechanical response,
+but it did not meet the pulse experiment's declared motion threshold.
+
+The original full-path candidate added signed
+longitudinal-speed telemetry and moves the single-pulse safety envelope into
+DeepGTAV itself: one pulse per scenario, throttle capped at `0.50`, `300 ms`
+maximum throttle, `500 ms` maximum coast, early speed/displacement/reverse
+limits, and an independent zero-speed/handbrake clamp. Control 72 and steering
+are rejected by this diagnostic candidate.
+
+The matching `safe_command_probe.py` sends exactly one non-neutral command and
+requires the installed `DeepGTAV.asi` SHA256 to match an explicit command-line
+value. The candidate hash is recorded in
+`candidates/deepgtav-safe-command-20260825/manifest.json` in the development
+workspace. Pulse candidates are diagnostic artifacts and are not a validated
+driving baseline.
+
+A separate bounded low-speed feedback candidate is now built offline. It uses
+signed longitudinal speed each game frame to approach a fixed `1.00 m/s`
+target for at most `3.0 s`, then coasts for at most `0.5 s` before an
+independent zero-speed/handbrake clamp. It never injects control 72 or steering,
+allows one activation per scenario, and also clamps at `1.50 m/s`, `1.50 m`
+displacement or `-0.15 m/s` unexpected reverse speed. Python sends one
+hash-locked arm command through `safe_closed_loop_probe.py`; it does not stream
+actuation. The candidate passed `30 / 30` targeted offline tests and compiled,
+then had one bounded live trial. It ran the feedback loop for `3.00 s`, made
+`133 / 133` accepted control-71 calls, moved about `0.99 m`, and stopped at
+`0.0039 m/s` without reverse or a hard-limit violation. Its peak signed speed
+was `0.624 m/s`, below the predeclared `0.70 m/s` acceptance line. The correct
+status is therefore: closed-loop actuation and safe stop proven, target-speed
+performance not yet accepted. It must not yet be called validated autonomy.
+One identical user-requested repeat produced `0.629 m/s`, `0.992 m` and a
+`0.0031 m/s` final speed, confirming the result is repeatable rather than a
+one-off message loss.
+
+An offline calibration candidate now retains more accelerator at low speed:
+`0.30 + 0.20 * signed_speed_error`, still capped at `0.50`. It keeps the same
+target, time, distance, reverse and speed limits. It also exports the native
+commanded throttle and controller/clamp state directly, replacing the invalid
+legacy vehicle-memory throttle field. The candidate passed `32 / 32` targeted
+tests and compiled with GTA deployment disabled. Its single bounded live trial
+passed: Python/native peak forward speed was `0.928 / 0.950 m/s`, displacement
+was about `1.494 m`, all `150 / 150` native control calls were accepted, and
+the final speed was `0.0023 m/s`. Telemetry showed throttle falling from about
+`0.492` to `0.315` as speed rose, followed by the independent
+`control_window_complete` clamp. There was no reverse or hard-limit violation.
+
+This validates bounded straight-line longitudinal control, not end-to-end
+autonomy. Steering, target tracking, obstacle response, and sensor-driven
+decisions remain separate milestones.
+
+For an attended visual demonstration, a separate `drivingMode=-2` profile is
+built but not treated as a new autonomy milestone. It keeps the same throttle
+cap, direction checks, one-run limit, rejection of control 72/steering, and
+independent stop. To make motion visible, it uses a `2.0 m/s` target for at
+most `5.0 s`, with hard limits at `2.5 m/s` and `8.0 m`. The matching
+`visual_closed_loop_demo.py` drains telemetry during a five-second countdown
+before it sends one arm command. The `drivingMode=-1` validation envelope is
+unchanged.
+
+The one attended run passed. The car moved `4.944 m`, reached `1.901 m/s`
+(`6.84 km/h`), reduced commanded throttle from `0.50` to about `0.32`, then
+stopped at `0.00 m/s`. Native telemetry recorded `230 / 230` accepted
+control-71 calls and a `control_window_complete` clamp, with no reverse,
+speed-limit or distance-limit violation. This remains a visual demonstration
+of longitudinal control rather than evidence of steering or route autonomy.
+After the attended run, GTA was exited and the hash-verified stable
+`DeepGTAV.asi` was restored.
+
 ## Roadmap
 
 1. Expand and validate the reviewed road-point/route set.
 2. Feed map-click coordinates through the queued target provider.
-3. External throttle/brake/steering controller.
+3. Add direction-aware stopping and bounded steering/heading control under the
+   now-validated longitudinal safety envelope.
 4. RGB/segmentation/LiDAR perception and route/obstacle policy.
 5. Vehicle/UAV mission handoff and heterogeneous-agent coordination.
 

@@ -5,6 +5,8 @@
 #include "Rewarders\LaneRewarder.h"
 #include "Rewarders\SpeedRewarder.h"
 #include "defaults.h"
+#include <algorithm>
+#include <cmath>
 #include <time.h>
 #include <fstream>
 #include <string>
@@ -14,6 +16,7 @@
 #include <Eigen/Core>
 #include <sstream>
 #include "AreaRoaming.h"
+#include "DiagnosticLog.h"
 
 // #include "base64.h"
 
@@ -21,6 +24,74 @@ const int PEDESTRIAN_CLASS_ID = 10;
 
 char* Scenario::weatherList[14] = { "CLEAR", "EXTRASUNNY", "CLOUDS", "OVERCAST", "RAIN", "CLEARING", "THUNDER", "SMOG", "FOGGY", "XMAS", "SNOWLIGHT", "BLIZZARD", "NEUTRAL", "SNOW" };
 char* Scenario::vehicleList[3] = { "blista", "blista", "blista" };//voltic, packer
+
+namespace {
+const double MANUAL_COMMAND_TIMEOUT_SECONDS = 0.75;
+const double MANUAL_CONTROL_SECONDS = 3.00;
+const double MANUAL_COAST_SECONDS = 0.50;
+const float MANUAL_TARGET_SPEED_MPS = 1.00f;
+const float MANUAL_MAX_THROTTLE = 0.50f;
+const float MANUAL_THROTTLE_FEEDFORWARD = 0.30f;
+const float MANUAL_THROTTLE_PROPORTIONAL_GAIN = 0.20f;
+const float MANUAL_INITIAL_SPEED_LIMIT_MPS = 0.08f;
+const float MANUAL_HARD_SPEED_LIMIT_MPS = 1.50f;
+const float MANUAL_HARD_DISPLACEMENT_LIMIT_M = 1.50f;
+const float MANUAL_UNEXPECTED_REVERSE_MPS = -0.15f;
+
+// A separate, still-low-speed profile exists only for an attended visual
+// demonstration (drivingMode -2). The validated -1 probe envelope above is
+// intentionally unchanged.
+const double MANUAL_DEMO_CONTROL_SECONDS = 5.00;
+const double MANUAL_DEMO_COAST_SECONDS = 0.75;
+const float MANUAL_DEMO_TARGET_SPEED_MPS = 2.00f;
+const float MANUAL_DEMO_HARD_SPEED_LIMIT_MPS = 2.50f;
+const float MANUAL_DEMO_HARD_DISPLACEMENT_LIMIT_M = 8.00f;
+
+float clampControl(float value, float minimum, float maximum) {
+	if (!std::isfinite(value)) return 0.0f;
+	return std::max(minimum, std::min(value, maximum));
+}
+}
+
+float Scenario::signedLongitudinalSpeed() const {
+	const Vector3 forward = ENTITY::GET_ENTITY_FORWARD_VECTOR(m_ownVehicle);
+	const Vector3 velocity = ENTITY::GET_ENTITY_VELOCITY(m_ownVehicle);
+	return forward.x * velocity.x + forward.y * velocity.y + forward.z * velocity.z;
+}
+
+float Scenario::manualControlDisplacement() const {
+	const Vector3 position = ENTITY::GET_ENTITY_COORDS(m_ownVehicle, TRUE);
+	return GAMEPLAY::GET_DISTANCE_BETWEEN_COORDS(
+		manualControlOrigin.x, manualControlOrigin.y, manualControlOrigin.z,
+		position.x, position.y, position.z, TRUE);
+}
+
+void Scenario::engageManualSafetyClamp(const char* reason) {
+	if (manualSafetyClamped) return;
+	manualSafetyClamped = true;
+	manualControlActive = false;
+	manualClampReason = reason;
+	currentThrottle = 0.0f;
+	currentBrake = 0.0f;
+	currentSteering = 0.0f;
+
+	std::ostringstream detail;
+	detail << "reason=" << manualClampReason
+		<< ",speed_mps=" << ENTITY::GET_ENTITY_SPEED(m_ownVehicle)
+		<< ",signed_longitudinal_mps=" << signedLongitudinalSpeed()
+		<< ",displacement_m=" << (manualControlStarted ? manualControlDisplacement() : 0.0f)
+		<< ",peak_speed_mps=" << manualControlPeakSpeed
+		<< ",peak_forward_mps=" << manualControlPeakForwardSpeed
+		<< ",injection_calls=" << manualControlInjectionCalls
+		<< ",injection_accepted=" << manualControlInjectionAccepted
+		<< ",injection_rejected=" << manualControlInjectionRejected
+		<< ",max_control_readback=" << manualControlMaxControlReadback
+		<< ",player_control_on=" << PLAYER::IS_PLAYER_CONTROL_ON(player)
+		<< ",is_driver=" << (VEHICLE::GET_PED_IN_VEHICLE_SEAT(m_ownVehicle, -1) == ped)
+		<< ",engine_on=" << VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)
+		<< ",driveable=" << VEHICLE::IS_VEHICLE_DRIVEABLE(m_ownVehicle, FALSE);
+	deepgtav_diag::write("manual_control.safety_clamp", "engaged", detail.str());
+}
 
 void Scenario::parseScenarioConfig(const Value& sc, bool setDefaults) {
 	const Value& location = sc["location"];
@@ -179,6 +250,11 @@ void Scenario::parseDatasetConfig(const Value& dc, bool setDefaults) {
 	//exporter.cameraPositionOffset = &cameraPositionOffset;
 	//exporter.cameraRotationOffset = &cameraRotationOffset;
 	exporter.m_ownVehicle = &m_ownVehicle;
+	exporter.manualControlThrottleCommand = &currentThrottle;
+	exporter.manualControlTargetSpeed = &manualTargetSpeed;
+	exporter.manualControlThrottleCap = &manualThrottleCap;
+	exporter.manualControlActive = &manualControlActive;
+	exporter.manualControlSafetyClamped = &manualSafetyClamped;
 	//exporter.instance_index = &instance_index;
 }
 
@@ -222,6 +298,17 @@ void Scenario::buildScenario() {
 
 	PED::SET_PED_INTO_VEHICLE(ped, m_ownVehicle, -1);
 	STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED(vehicleHash);
+	if (_drivingMode < 0) {
+		// Pre-arm the freshly spawned manual-control vehicle. The bounded
+		// pulse should measure drivetrain response, not engine-start latency.
+		VEHICLE::SET_VEHICLE_UNDRIVEABLE(m_ownVehicle, FALSE);
+		VEHICLE::SET_VEHICLE_ENGINE_ON(m_ownVehicle, TRUE, TRUE, FALSE);
+		deepgtav_diag::write(
+			"manual_control.vehicle",
+			"prearmed",
+			"engine_on=" + std::to_string(VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)) +
+			";driveable=" + std::to_string(VEHICLE::IS_VEHICLE_DRIVEABLE(m_ownVehicle, FALSE)));
+	}
 
 	TIME::SET_CLOCK_TIME(hour, minute, 0);
 
@@ -253,6 +340,26 @@ void Scenario::start(const Value& sc, const Value& dc) {
 	srand(std::time(NULL));
 	parseScenarioConfig(sc, true);
 	parseDatasetConfig(dc, true);
+	currentThrottle = 0.0f;
+	currentBrake = 0.0f;
+	currentSteering = 0.0f;
+	hasReceivedManualCommand = false;
+	manualCommandWatchdogEngaged = false;
+	manualControlStarted = false;
+	manualControlActive = false;
+	manualControlConsumed = false;
+	manualSafetyClamped = false;
+	manualClampReason = "none";
+	manualTargetSpeed = 0.0f;
+	manualThrottleCap = 0.0f;
+	manualControlInjectionCalls = 0;
+	manualControlInjectionAccepted = 0;
+	manualControlInjectionRejected = 0;
+	manualControlMaxControlReadback = 0.0f;
+	manualControlPeakSpeed = 0.0f;
+	manualControlPeakForwardSpeed = 0.0f;
+	manualControlCoastLogged = false;
+	lastManualCommand = std::chrono::steady_clock::now();
 
 	//Build scenario
 	buildScenario();
@@ -285,9 +392,161 @@ void Scenario::run() {
         }
 
 		if (_drivingMode < 0) {
-			CONTROLS::_SET_CONTROL_NORMAL(27, 71, currentThrottle); //[0,1]
-			CONTROLS::_SET_CONTROL_NORMAL(27, 72, currentBrake); //[0,1]
-			CONTROLS::_SET_CONTROL_NORMAL(27, 59, currentSteering); //[-1,1]
+			const std::chrono::steady_clock::time_point commandNow = std::chrono::steady_clock::now();
+			const double commandAgeSeconds = std::chrono::duration<double>(commandNow - lastManualCommand).count();
+			const bool visualDemoProfile = _drivingMode == -2;
+			const double controlSeconds = visualDemoProfile ? MANUAL_DEMO_CONTROL_SECONDS : MANUAL_CONTROL_SECONDS;
+			const double coastSeconds = visualDemoProfile ? MANUAL_DEMO_COAST_SECONDS : MANUAL_COAST_SECONDS;
+			const float targetSpeed = visualDemoProfile ? MANUAL_DEMO_TARGET_SPEED_MPS : MANUAL_TARGET_SPEED_MPS;
+			const float hardSpeedLimit = visualDemoProfile ? MANUAL_DEMO_HARD_SPEED_LIMIT_MPS : MANUAL_HARD_SPEED_LIMIT_MPS;
+			const float hardDisplacementLimit = visualDemoProfile ? MANUAL_DEMO_HARD_DISPLACEMENT_LIMIT_M : MANUAL_HARD_DISPLACEMENT_LIMIT_M;
+			// The one-shot Python message only arms the bounded native controller.
+			// Once armed, its own time/speed/distance limits remain authoritative
+			// even if the client disappears.
+			const bool commandStale = !manualControlStarted &&
+				(!hasReceivedManualCommand || commandAgeSeconds > MANUAL_COMMAND_TIMEOUT_SECONDS);
+
+			if (manualSafetyClamped) {
+				currentThrottle = 0.0f;
+				currentBrake = 0.0f;
+				currentSteering = 0.0f;
+				VEHICLE::SET_VEHICLE_FORWARD_SPEED(m_ownVehicle, 0.0f);
+				VEHICLE::SET_VEHICLE_HANDBRAKE(m_ownVehicle, TRUE);
+				return;
+			}
+
+			if (commandStale) {
+				currentThrottle = 0.0f;
+				// INPUT_VEH_BRAKE (72) becomes reverse drive at a standstill.
+				// A stale-command watchdog must therefore release both pedals;
+				// treating full "brake" as fail-safe can accelerate backwards.
+				currentBrake = 0.0f;
+				currentSteering = 0.0f;
+				if (!manualCommandWatchdogEngaged) {
+					std::ostringstream detail;
+					detail << "age_seconds=" << commandAgeSeconds;
+					deepgtav_diag::write("manual_control.watchdog", "engaged", detail.str());
+					manualCommandWatchdogEngaged = true;
+				}
+			}
+			else if (manualCommandWatchdogEngaged) {
+				deepgtav_diag::write("manual_control.watchdog", "recovered");
+				manualCommandWatchdogEngaged = false;
+			}
+
+			if (currentThrottle > 0.0f && !manualControlStarted) {
+				const float speed = ENTITY::GET_ENTITY_SPEED(m_ownVehicle);
+				const float signedSpeed = signedLongitudinalSpeed();
+				if (manualControlConsumed) {
+					currentThrottle = 0.0f;
+					deepgtav_diag::write("manual_control.closed_loop", "rejected", "reason=one_controller_per_scenario_limit");
+				}
+				else if (speed > MANUAL_INITIAL_SPEED_LIMIT_MPS || std::fabs(signedSpeed) > MANUAL_INITIAL_SPEED_LIMIT_MPS) {
+					engageManualSafetyClamp("vehicle_not_stationary");
+				}
+				else {
+					const BOOL engineWasOn = VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle);
+					manualThrottleCap = currentThrottle;
+					manualTargetSpeed = targetSpeed;
+					manualControlStarted = true;
+					manualControlActive = true;
+					manualControlConsumed = true;
+					manualControlStartedAt = commandNow;
+					manualControlOrigin = ENTITY::GET_ENTITY_COORDS(m_ownVehicle, TRUE);
+					VEHICLE::SET_VEHICLE_UNDRIVEABLE(m_ownVehicle, FALSE);
+					VEHICLE::SET_VEHICLE_ENGINE_ON(m_ownVehicle, TRUE, TRUE, FALSE);
+					VEHICLE::SET_VEHICLE_HANDBRAKE(m_ownVehicle, FALSE);
+					std::ostringstream detail;
+					detail << "profile=" << (visualDemoProfile ? "visual_demo" : "validation")
+						<< ",target_speed_mps=" << manualTargetSpeed
+						<< ",throttle_cap=" << manualThrottleCap
+						<< ",throttle_feedforward=" << MANUAL_THROTTLE_FEEDFORWARD
+						<< ",throttle_proportional_gain=" << MANUAL_THROTTLE_PROPORTIONAL_GAIN
+						<< ",control_seconds=" << controlSeconds
+						<< ",coast_seconds=" << coastSeconds
+						<< ",hard_speed_limit_mps=" << hardSpeedLimit
+						<< ",hard_displacement_limit_m=" << hardDisplacementLimit
+						<< ",player_ped=" << PLAYER::PLAYER_PED_ID()
+						<< ",stored_ped=" << ped
+						<< ",driver_ped=" << VEHICLE::GET_PED_IN_VEHICLE_SEAT(m_ownVehicle, -1)
+						<< ",player_control_on=" << PLAYER::IS_PLAYER_CONTROL_ON(player)
+						<< ",engine_was_on=" << engineWasOn
+						<< ",engine_on=" << VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)
+						<< ",driveable=" << VEHICLE::IS_VEHICLE_DRIVEABLE(m_ownVehicle, FALSE);
+					deepgtav_diag::write("manual_control.closed_loop", "started", detail.str());
+				}
+			}
+
+			if (manualControlStarted && !manualSafetyClamped) {
+				const double controlAgeSeconds = std::chrono::duration<double>(commandNow - manualControlStartedAt).count();
+				const float speed = ENTITY::GET_ENTITY_SPEED(m_ownVehicle);
+				const float signedSpeed = signedLongitudinalSpeed();
+				const float displacement = manualControlDisplacement();
+				manualControlPeakSpeed = std::max(manualControlPeakSpeed, speed);
+				manualControlPeakForwardSpeed = std::max(manualControlPeakForwardSpeed, signedSpeed);
+				if (speed >= hardSpeedLimit) engageManualSafetyClamp("hard_speed_limit");
+				else if (displacement >= hardDisplacementLimit) engageManualSafetyClamp("hard_displacement_limit");
+				else if (signedSpeed <= MANUAL_UNEXPECTED_REVERSE_MPS) engageManualSafetyClamp("unexpected_reverse_motion");
+				else if (controlAgeSeconds >= controlSeconds + coastSeconds) engageManualSafetyClamp("control_window_complete");
+				else if (controlAgeSeconds >= controlSeconds) {
+					currentThrottle = 0.0f;
+					manualControlActive = false;
+					if (!manualControlCoastLogged) {
+						std::ostringstream detail;
+						detail << "age_seconds=" << controlAgeSeconds
+							<< ",peak_speed_mps=" << manualControlPeakSpeed
+							<< ",peak_forward_mps=" << manualControlPeakForwardSpeed
+							<< ",injection_calls=" << manualControlInjectionCalls
+							<< ",injection_accepted=" << manualControlInjectionAccepted
+							<< ",injection_rejected=" << manualControlInjectionRejected
+							<< ",max_control_readback=" << manualControlMaxControlReadback;
+						deepgtav_diag::write("manual_control.closed_loop", "coasting", detail.str());
+						manualControlCoastLogged = true;
+					}
+				}
+				else {
+					const float speedError = manualTargetSpeed - signedSpeed;
+					if (speedError <= 0.03f) {
+						currentThrottle = 0.0f;
+					}
+					else {
+						currentThrottle = clampControl(
+							MANUAL_THROTTLE_FEEDFORWARD +
+								MANUAL_THROTTLE_PROPORTIONAL_GAIN * speedError,
+							0.0f,
+							manualThrottleCap);
+					}
+				}
+			}
+
+			if (manualSafetyClamped) {
+				VEHICLE::SET_VEHICLE_FORWARD_SPEED(m_ownVehicle, 0.0f);
+				VEHICLE::SET_VEHICLE_HANDBRAKE(m_ownVehicle, TRUE);
+				currentThrottle = 0.0f;
+				currentSteering = 0.0f;
+			}
+
+			// Simulated input is next-frame-only. Inject a positive accelerator
+			// value on every frame requested by the bounded feedback controller,
+			// and never inject control 72 (brake/reverse).
+			if (!manualSafetyClamped && currentThrottle > 0.0f) {
+				const BOOL accepted = CONTROLS::_SET_CONTROL_NORMAL(0, 71, currentThrottle); //[0,1]
+				const float readback = CONTROLS::GET_CONTROL_NORMAL(0, 71);
+				++manualControlInjectionCalls;
+				if (accepted) ++manualControlInjectionAccepted;
+				else ++manualControlInjectionRejected;
+				manualControlMaxControlReadback = std::max(manualControlMaxControlReadback, readback);
+				if (manualControlInjectionCalls == 1) {
+					std::ostringstream detail;
+					detail << "set_result=" << accepted
+						<< ",readback=" << readback
+						<< ",player_control_on=" << PLAYER::IS_PLAYER_CONTROL_ON(player)
+						<< ",is_driver=" << (VEHICLE::GET_PED_IN_VEHICLE_SEAT(m_ownVehicle, -1) == ped)
+						<< ",engine_on=" << VEHICLE::_IS_VEHICLE_ENGINE_ON(m_ownVehicle)
+						<< ",driveable=" << VEHICLE::IS_VEHICLE_DRIVEABLE(m_ownVehicle, FALSE);
+					deepgtav_diag::write("manual_control.injection", "first_call", detail.str());
+				}
+			}
 		}
 		
 		float delay = ((float)(now - lastSafetyCheck)) / CLOCKS_PER_SEC;
@@ -328,7 +587,8 @@ void Scenario::run() {
 		despawnSpawnedObjectsAfterTime();
 
 	}
-	scriptWait(0);
+	// ScriptMain owns the single per-frame yield. A second yield here leaves
+	// every other game frame without the next-frame-only simulated input.
 }
 
 void Scenario::stop() {
@@ -337,13 +597,34 @@ void Scenario::stop() {
 	CAM::DESTROY_ALL_CAMS(TRUE);
 	CAM::RENDER_SCRIPT_CAMS(FALSE, TRUE, 500, FALSE, FALSE);
 	AI::CLEAR_PED_TASKS(ped);
-	setCommands(0.0, 0.0, 0.0);
+	currentThrottle = 0.0f;
+	currentBrake = 0.0f;
+	currentSteering = 0.0f;
+	hasReceivedManualCommand = false;
+	manualControlActive = false;
+	VEHICLE::SET_VEHICLE_HANDBRAKE(m_ownVehicle, FALSE);
 }
 
 void Scenario::setCommands(float throttle, float brake, float steering) {
-	currentThrottle = throttle;
-	currentBrake = brake;
-	currentSteering = steering;
+	const float requestedThrottle = clampControl(throttle, 0.0f, MANUAL_MAX_THROTTLE);
+	const float requestedBrake = clampControl(brake, 0.0f, 1.0f);
+	const float requestedSteering = clampControl(steering, -1.0f, 1.0f);
+	if (requestedBrake > 0.0f || requestedSteering != 0.0f) {
+		engageManualSafetyClamp(requestedBrake > 0.0f ? "control_72_rejected" : "steering_rejected");
+	}
+	currentThrottle = (!manualSafetyClamped && !manualControlConsumed) ? requestedThrottle : 0.0f;
+	currentBrake = 0.0f;
+	currentSteering = 0.0f;
+	lastManualCommand = std::chrono::steady_clock::now();
+	hasReceivedManualCommand = true;
+
+	std::ostringstream detail;
+	detail << "requested_throttle=" << requestedThrottle
+		<< ",requested_brake=" << requestedBrake
+		<< ",requested_steering=" << requestedSteering
+		<< ",accepted_throttle_cap=" << currentThrottle
+		<< ",safety_clamped=" << manualSafetyClamped;
+	deepgtav_diag::write("manual_control.command", "received", detail.str());
 }
 
 StringBuffer Scenario::generateMessage() {

@@ -107,6 +107,11 @@ public:
 	//Vector3 * cameraPositionOffset;
 	//Vector3 * cameraRotationOffset;
 	Vehicle * m_ownVehicle;
+	float * manualControlThrottleCommand = nullptr;
+	float * manualControlTargetSpeed = nullptr;
+	float * manualControlThrottleCap = nullptr;
+	bool * manualControlActive = nullptr;
+	bool * manualControlSafetyClamped = nullptr;
 
 
 	//void generateSecondaryPerspectives();

@@ -20,7 +20,11 @@
 ## Post-publication follow-up
 
 - [ ] Perform a clean native build using only documented dependency inputs.
-- [ ] Run the Python pytest suite in the publication environment.
+- [x] Run the Python pytest suite in the publication environment: `55 passed`,
+      `1 failed` in the pre-existing bounding-box conversion expectation.
+- [x] Run the navigation/manual-control release subset: `47 passed`.
+- [ ] Resolve the pre-existing
+      `test_convertBBoxesDeepGTAToYolo` expectation mismatch.
 - [x] Create the Git repository and inspect the exact staged diff.
 - [x] Push the reviewed source-only repository to GitHub.
 - [x] Review the GitHub rendering, file list, license and public visibility.
